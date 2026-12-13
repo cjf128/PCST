@@ -109,34 +109,35 @@ class ViewerLayoutTests(unittest.TestCase):
         window.setting()
         return geometry
 
-    def test_link_is_optional_and_persisted(self):
+    def test_pan_and_zoom_are_independent(self):
         self._load_volume()
         window = self.window
-        source = window.viewers[VIEWMode.AXIAL]
-        target = window.viewers[VIEWMode.CORONAL]
-        self.assertFalse(window.btnLink.isChecked())
-        before = target.view_state()
-        source.scale(1.5, 1.5)
-        source.centerOn(15, 25)
-        source._emit_view_state()
-        self.assertEqual(target.view_state(), before)
-        with (
-            TemporaryDirectory() as folder,
-            patch.object(
-                ConfigManager, "_CONFIG_FILE", str(Path(folder) / "config.yaml")
-            ),
-        ):
-            window.btnLink.click()
-            self.assertTrue(ConfigManager().load().link_views)
-            source._emit_view_state()
-            self.assertAlmostEqual(target.view_state()["zoom"], 1.5)
-            np.testing.assert_allclose(
-                target.view_state()["center_uv"],
-                source.view_state()["center_uv"],
-                atol=0.02,
+        source = window.viewer
+        others = [v for v in window.viewers.values() if v is not source]
+        before = [v.view_state() for v in others]
+        viewport = source.viewport()
+        start = viewport.rect().center()
+        for button in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
+            QTest.mousePress(viewport, button, pos=start)
+            QTest.mouseMove(viewport, start + QPoint(20, 30))
+            QTest.mouseRelease(viewport, button, pos=start + QPoint(20, 30))
+            self.assertEqual([v.view_state() for v in others], before)
+        self.assertGreater(source.view_state()["zoom"], 1)
+        self.assertLess(source.view_state()["center_uv"][0], 0.49)
+
+    def test_old_link_setting_is_ignored_and_removed_on_save(self):
+        with TemporaryDirectory() as folder:
+            manager = ConfigManager()
+            manager._config_path = Path(folder) / "config.yaml"
+            manager._config_path.write_text(
+                "window:\n  theme: light\n  link_views: true\n", encoding="utf8"
             )
-            window.btnLink.click()
-            self.assertFalse(ConfigManager().load().link_views)
+            config = manager.load()
+            self.assertEqual(config, AppConfig(theme="light"))
+            manager.save(config)
+            self.assertNotIn(
+                "link_views", manager._config_path.read_text(encoding="utf8")
+            )
 
     def test_locate_centers_only_other_planes(self):
         self._load_volume()

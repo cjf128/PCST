@@ -244,12 +244,6 @@ class Ui_MainWindow(object):
 
         self.horizontalLayout_2.addItem(self.horizontalSpacer)
 
-        self.btnLink = QPushButton(self.frame_3)
-        self.btnLink.setObjectName("btnLink")
-        self.btnLink.setCheckable(True)
-
-        self.horizontalLayout_2.addWidget(self.btnLink)
-
         self.btnLocate = QPushButton(self.frame_3)
         self.btnLocate.setObjectName("btnLocate")
         self.btnLocate.setCheckable(True)
@@ -657,16 +651,6 @@ class Ui_MainWindow(object):
         self.boxPET.setText(QCoreApplication.translate("MainWindow", "PET", None))
         self.boxCT.setText(QCoreApplication.translate("MainWindow", "CT", None))
         self.boxSeg.setText(QCoreApplication.translate("MainWindow", "Seg", None))
-        # if QT_CONFIG(tooltip)
-        self.btnLink.setToolTip(
-            QCoreApplication.translate(
-                "MainWindow", "\u5f00\u542f/\u5173\u95ed\u89c6\u56fe\u5173\u8054", None
-            )
-        )
-        # endif // QT_CONFIG(tooltip)
-        self.btnLink.setText(
-            QCoreApplication.translate("MainWindow", "\u8fde\u63a5", None)
-        )
         # if QT_CONFIG(tooltip)
         self.btnLocate.setToolTip(
             QCoreApplication.translate(

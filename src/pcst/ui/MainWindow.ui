@@ -186,19 +186,6 @@
                </spacer>
               </item>
               <item>
-               <widget class="QPushButton" name="btnLink">
-                <property name="toolTip">
-                 <string>开启/关闭视图关联</string>
-                </property>
-                <property name="text">
-                 <string>连接</string>
-                </property>
-                <property name="checkable">
-                 <bool>true</bool>
-                </property>
-               </widget>
-              </item>
-              <item>
                <widget class="QPushButton" name="btnLocate">
                 <property name="toolTip">
                  <string>使用准心时将其他视图居中到对应位置</string>

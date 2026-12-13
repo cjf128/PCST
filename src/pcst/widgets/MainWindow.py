@@ -217,7 +217,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         else:
             self.light_action.setChecked(True)
 
-        self.btnLink.setChecked(self._config.link_views)
         self._update_icons(theme)
 
     def _update_icons(self, theme: str) -> None:
@@ -411,7 +410,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             lambda: self.dockWidget_4.setVisible(self.info_action.isChecked())
         )
 
-        self.btnLink.toggled.connect(self._set_link_views)
         self.boxCT.clicked.connect(self.update_all)
         self.boxPET.clicked.connect(self.update_all)
         self.boxSeg.clicked.connect(self.update_all)
@@ -424,11 +422,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 lambda data, mode=view_mode: self.operation(mode, data)
             )
             viewer_base.viewer.Mode_Signal.connect(self._update_mode_from_actions)
-            viewer_base.viewer.view_state_changed.connect(
-                lambda state, source=viewer_base.viewer: self._sync_view_state(
-                    source, state
-                )
-            )
 
         self.viewer_3d.refresh_requested.connect(self.refresh_slot)
         self.viewer_3d.reset_requested.connect(self.reset_slot)
@@ -755,26 +748,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._pending_3d_refresh = False
         self.view_3d_built(force=True)
         log_info("刷新3D视图")
-
-    def _set_link_views(self, enabled: bool) -> None:
-        self._config.link_views = enabled
-        ConfigManager().save(self._config)
-
-    def _sync_view_state(self, source_viewer, state) -> None:
-        """Synchronize pan/zoom across the three 2D views.
-
-        The center is normalized in each image's own pixel rectangle, so the
-        differing axial/sagittal/coronal dimensions do not cause an axis swap.
-        ``apply_view_state`` never re-emits the signal, preventing feedback
-        loops while preserving each view's fitted physical pixel spacing.
-        """
-
-        if not self._config.link_views or not isinstance(state, dict):
-            return
-        for viewer in self.viewers.values():
-            if viewer is source_viewer:
-                continue
-            viewer.apply_view_state(state)
 
     def _on_3d_annotation_selected(self, annotation_id: str) -> None:
         if hasattr(self, "box_controller"):

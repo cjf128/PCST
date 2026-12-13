@@ -11,7 +11,6 @@ class AppConfig:
     data: dict = field(default_factory=dict)
     label: dict = field(default_factory=dict)
     shortcuts: dict = field(default_factory=dict)
-    link_views: bool = False
 
 
 class ConfigManager:
@@ -31,7 +30,6 @@ class ConfigManager:
                     app_shortcuts = data.get("shortcuts", {})
                     return AppConfig(
                         theme=window_data.get("theme", "dark"),
-                        link_views=window_data.get("link_views", False) is True,
                         data=app_data,
                         label=app_label,
                         shortcuts=app_shortcuts,
@@ -42,7 +40,7 @@ class ConfigManager:
 
     def save(self, config: AppConfig):
         data = {
-            "window": {"theme": config.theme, "link_views": config.link_views},
+            "window": {"theme": config.theme},
             "data": config.data,
             "label": config.label,
             "shortcuts": config.shortcuts,

@@ -23,9 +23,6 @@ from pcst.app.mode import SAMMode, VIEWERMode, VIEWMode
 class ImageViewer(QGraphicsView):
     Sam_Signal = Signal(np.ndarray)
     Mode_Signal = Signal()
-    # Emitted after a user pan/zoom.  MainWindow uses the normalized image
-    # center and relative zoom to synchronize the three orthogonal viewers.
-    view_state_changed = Signal(object)
 
     def __init__(self, parent, main_window):
         super().__init__(parent)
@@ -154,7 +151,7 @@ class ImageViewer(QGraphicsView):
         )
 
     def view_state(self) -> dict[str, object] | None:
-        """Return a view-independent pan/zoom state for sibling viewers."""
+        """记录切换布局前的图像中心和相对缩放比例。"""
 
         center_uv = self._image_center_uv()
         if center_uv is None:
@@ -167,7 +164,7 @@ class ImageViewer(QGraphicsView):
         return {"center_uv": center_uv, "zoom": zoom}
 
     def apply_view_state(self, state: object) -> None:
-        """Apply a sibling's normalized center/zoom without emitting a loop."""
+        """切换布局后恢复当前视图的中心和缩放比例。"""
 
         if not isinstance(state, dict):
             return
@@ -193,11 +190,6 @@ class ImageViewer(QGraphicsView):
         )
         self.centerOn(self.pixmap_item.mapToScene(image_point))
         self.viewport().update()
-
-    def _emit_view_state(self) -> None:
-        state = self.view_state()
-        if state is not None:
-            self.view_state_changed.emit(state)
 
     def _activate(self):
         """记录最近交互的方位视图，供主窗口处理绘制和滚轮事件。"""
@@ -314,7 +306,6 @@ class ImageViewer(QGraphicsView):
                 self.position[0] = pos.x()
                 self.position[1] = pos.y()
                 self.viewport().update()
-                self._emit_view_state()
 
             if (
                 self.mode == VIEWERMode.SAM
@@ -366,7 +357,6 @@ class ImageViewer(QGraphicsView):
                 scale_factor = max(0.2, min(2, scale_factor))
 
                 self.scale(scale_factor, scale_factor)
-                self._emit_view_state()
 
         event.ignore()
 
