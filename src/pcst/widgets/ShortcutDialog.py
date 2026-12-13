@@ -44,6 +44,10 @@ class ShortcutDialog(QDialog, Ui_Dialog):
             "btn_box": self.box_edit,
         }
 
+        if not self._main_window or not self._main_window.btn_box.isVisible():
+            self.frame_11.hide()
+            self._shortcuts_mapping.pop("btn_box")
+
         self.setWindowTitle("快捷键设置")
         self.setWindowModality(Qt.WindowModality.WindowModal)
 
@@ -203,6 +207,11 @@ class ShortcutDialog(QDialog, Ui_Dialog):
 
             # 保存到 config
             if self._main_window._config:
+                if (
+                    "btn_box" not in self._shortcuts_mapping
+                    and "btn_box" in self._config.shortcuts
+                ):
+                    shortcuts_dict["btn_box"] = self._config.shortcuts["btn_box"]
                 self._main_window._config.shortcuts = shortcuts_dict
 
                 config_manager = ConfigManager()

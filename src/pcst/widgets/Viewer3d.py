@@ -4,6 +4,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMessageBox, QVBoxLayout, QWidget
 
+from pcst.core.geometry import VolumeGeometry
 from pcst.ui.Viewer3d_ui import Ui_Form
 from pcst.scripts.logger import log_error
 
@@ -28,6 +29,9 @@ class Viewer3D(QWidget, Ui_Form):
         self.interactor = None
         self._initialized = False
         self._segmentation_actor = None
+        self._axes = []
+        self._axis_geometry = None
+        self._crosshair_ijk = None
         self._box_actors = []
         # VTK may return a new Python wrapper for the same native actor during
         # picking.  Keep the mapping keyed by the native object's stable
@@ -82,7 +86,9 @@ class Viewer3D(QWidget, Ui_Form):
             # Picking is registered only after the lazy VTK initialization.
             # It keeps startup free from VTK imports and lets a 3D click select
             # the same annotation that is highlighted in the 2D viewers/list.
-            self.interactor.AddObserver("LeftButtonPressEvent", self._on_left_button_press)
+            self.interactor.AddObserver(
+                "LeftButtonPressEvent", self._on_left_button_press
+            )
             self.interactor_widget.Initialize()
             # ``Start()`` is intended for a standalone VTK event loop.  In a
             # Qt-embedded widget it can re-enter/block the QApplication (and
@@ -119,10 +125,80 @@ class Viewer3D(QWidget, Ui_Form):
             # useful for VTK builds that do not provide vtkPropPicker.
             log_error(f"3D框选择失败: {exc}")
 
+    @staticmethod
+    def _build_axis(geometry: VolumeGeometry, axis: int, color):
+        """按 I/J/K 方向创建虚线，后续只移动 actor，不重建网格。"""
+        from vtkmodules.vtkCommonCore import vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+        from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
+
+        points = vtkPoints()
+        lines = vtkCellArray()
+        direction = geometry.direction_matrix[:, axis]
+        spacing = geometry.spacing_mm[axis]
+        length = geometry.size_ijk[axis] * spacing
+        count = max(1, min(100, round(length / 10)))
+        step = length / count
+        for index in range(count):
+            start = index * step - spacing / 2
+            end = start + step * (1 if index == count - 1 else 0.65)
+            lines.InsertNextCell(2)
+            for distance in (start, end):
+                lines.InsertCellPoint(points.InsertNextPoint(direction * distance))
+
+        data = vtkPolyData()
+        data.SetPoints(points)
+        data.SetLines(lines)
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(data)
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        actor.GetProperty().SetColor(*color)
+        actor.GetProperty().SetLineWidth(2)
+        actor.GetProperty().LightingOff()
+        return actor
+
+    def set_crosshair(self, geometry: VolumeGeometry | None, ijk) -> None:
+        if not self._initialized or geometry is None or ijk is None:
+            return
+        rebuild = self._axis_geometry is not geometry
+        if not rebuild and self._crosshair_ijk == tuple(ijk):
+            return
+        if rebuild:
+            for actor in self._axes:
+                self.renderer.RemoveActor(actor)
+            # 与三切面一致，I 轴蓝、J 轴红、K 轴绿。
+            colors = ((0.15, 0.4, 1.0), (1, 0, 0), (0, 1, 0))
+            self._axes = [
+                self._build_axis(geometry, axis, color)
+                for axis, color in enumerate(colors)
+            ]
+            self._axis_geometry = geometry
+            for actor in self._axes:
+                self.renderer.AddActor(actor)
+
+        self._crosshair_ijk = tuple(ijk)
+        for axis, actor in enumerate(self._axes):
+            origin = list(ijk)
+            origin[axis] = 0
+            actor.SetPosition(*geometry.ijk_to_lps(origin))
+        if rebuild:
+            camera = self.renderer.GetActiveCamera()
+            camera.SetPosition(1, -2, 1)
+            camera.SetFocalPoint(0, 0, 0)
+            camera.SetViewUp(0, 0, 1)
+            self.renderer.ResetCamera()
+        else:
+            self.renderer.ResetCameraClippingRange()
+        self.render()
+
     def set_actor(self, actor, box_actors=None) -> None:
         if not self._initialized or self.renderer is None:
             return
-        had_scene = self._segmentation_actor is not None or bool(self._box_actors)
+        had_scene = self._segmentation_actor is not None or bool(
+            self._box_actors or self._axes
+        )
         self._segmentation_actor = actor
         self._box_actors = list(box_actors or [])
         previous_ids = dict(self._box_actor_ids)
@@ -135,18 +211,25 @@ class Viewer3D(QWidget, Ui_Form):
             if annotation_id:
                 self._box_actor_ids[actor_key] = str(annotation_id)
         self.renderer.RemoveAllViewProps()
+        for axis in self._axes:
+            self.renderer.AddActor(axis)
         if actor is not None:
             self.renderer.AddActor(actor)
         for box_actor in self._box_actors:
             self.renderer.AddActor(box_actor)
         if not had_scene:
             self.renderer.ResetCamera()
+        else:
+            self.renderer.ResetCameraClippingRange()
         self.render()
 
     def clear(self) -> None:
         if not self._initialized or self.renderer is None:
             return
         self.renderer.RemoveAllViewProps()
+        self._axes = []
+        self._axis_geometry = None
+        self._crosshair_ijk = None
         self._segmentation_actor = None
         self._box_actors = []
         self._box_actor_ids = {}

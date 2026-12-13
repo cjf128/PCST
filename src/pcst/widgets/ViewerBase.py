@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from pcst.app.mode import VIEWMode
+from pcst.path import ICONS_PATH
 from pcst.ui.ViewerBase_ui import Ui_Form
 from pcst.widgets.ImageViewer import ImageViewer
 
@@ -13,6 +15,7 @@ class ViewerBase(QWidget, Ui_Form):
 
     layer_changed = Signal(object, int)
     screenshot_requested = Signal(object)
+    layout_requested = Signal(object)
 
     def __init__(
         self,
@@ -35,7 +38,20 @@ class ViewerBase(QWidget, Ui_Form):
 
         # ViewerBase.ui 已负责 boxLayer 与 sldLayer 的双向同步。
         self.boxLayer.valueChanged.connect(self._on_layer_changed)
+        self.btnView.clicked.connect(lambda: self.layout_requested.emit(self.view_mode))
         self.btnCa.clicked.connect(lambda: self.screenshot_requested.emit(self))
+
+    def update_view_button(self, expanded: bool, theme: str) -> None:
+        letter, name = {
+            VIEWMode.AXIAL: ("A", "横断面"),
+            VIEWMode.SAGITTAL: ("S", "矢状面"),
+            VIEWMode.CORONAL: ("C", "冠状面"),
+        }[self.view_mode]
+        icon = QIcon(str(ICONS_PATH / theme / "grid.svg")) if expanded else QIcon()
+        self.btnView.setIcon(icon)
+        self.btnView.setText("" if expanded else letter)
+        self.btnView.setToolTip("恢复四视图" if expanded else f"放大{name}")
+        self.btnView.setAccessibleName(self.btnView.toolTip())
 
     def _on_layer_changed(self, value: int) -> None:
         self.layer_changed.emit(self.view_mode, value)

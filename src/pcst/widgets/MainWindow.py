@@ -26,7 +26,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -189,6 +188,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             "paint_atn": "btn_paint",
             "eraser_atn": "btn_eraser",
             "sam_atn": "btn_sam",
+            "box_atn": "btn_box",
         }
         normalized_shortcuts = {}
         for target_name, key_sequence in shortcuts.items():
@@ -201,7 +201,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if not self._config.shortcuts:
             self._config.shortcuts = DEFAULT_SHORTCUTS.copy()
         elif normalized_shortcuts:
-            # 自动兼容旧版 QAction 快捷键键名，后续保存时使用新按钮键名。
+            # 自动兼容旧版 QAction 快捷键键名，保留 btn_ 键名以兼容现有快捷键配置。
             self._config.shortcuts = normalized_shortcuts
 
     def config(self) -> None:
@@ -217,6 +217,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         else:
             self.light_action.setChecked(True)
 
+        self.btnLink.setChecked(self._config.link_views)
+        self._update_icons(theme)
+
+    def _update_icons(self, theme: str) -> None:
+        for mode, viewer_base in self.viewer_bases.items():
+            viewer_base.update_view_button(mode == self._single_view, theme)
+
         self.load_atn.setIcon(QIcon(str(ICONS_PATH / theme / "load.png")))
         self.add_atn.setIcon(QIcon(str(ICONS_PATH / theme / "add.png")))
         self.save_atn.setIcon(QIcon(str(ICONS_PATH / theme / "save.png")))
@@ -229,8 +236,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         self.btn_sam.setIcon(QIcon(str(ICONS_PATH / theme / "meta.png")))
         self.btn_box.setIcon(QIcon(str(ICONS_PATH / theme / "frame.png")))
-        self.data_atn.setIcon(QIcon(str(ICONS_PATH / theme / "database.png")))
-        self.setting_atn.setIcon(QIcon(str(ICONS_PATH / theme / "setting.png")))
 
         self.segment_setting.pushButton_3.setIcon(
             QIcon(str(ICONS_PATH / theme / "frame.png"))
@@ -250,6 +255,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.image_setting_layout.addWidget(self.image_setting)
         self.image_setting_layout.setContentsMargins(0, 0, 0, 0)
 
+        # 文件管理下方的图像设置与图像信息共用一个停靠区域。
+        self.tabifyDockWidget(self.dockWidget, self.dockWidget_4)
+        self.dockWidget.raise_()
+
         self.segment_setting = SegmentDocker(self, self)
         self.segment_setting_layout = QVBoxLayout(self.SegmentSetting)
         self.segment_setting_layout.addWidget(self.segment_setting)
@@ -264,6 +273,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             (self.frame_S, VIEWMode.SAGITTAL),
             (self.frame_G, VIEWMode.CORONAL),
         )
+        self._single_view: VIEWMode | None = None
+        self.view_frames = {mode: frame for frame, mode in frame_modes}
         for frame, view_mode in frame_modes:
             viewer_base = ViewerBase(frame, self, view_mode)
             frame_layout = QVBoxLayout(frame)
@@ -298,36 +309,42 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._refresh_3d_timer.setSingleShot(True)
         self._refresh_3d_timer.timeout.connect(self.view_3d_built)
 
-        self.box_controller = BoxAnnotationController(self)
-        self.box_annotation_panel = BoxAnnotationPanel(self, self.box_controller, self.segment_setting)
-        # 面板插入现有标注设置滚动区，保留原有标签/SAM 控件布局。
-        self.segment_setting.verticalLayout_2.insertWidget(
-            max(0, self.segment_setting.verticalLayout_2.count() - 1),
-            self.box_annotation_panel,
-        )
-        self.box_controller.boxes_changed.connect(self._on_boxes_changed)
-        self.box_controller.status_message.connect(self._show_box_status)
-        self.box_controller.selection_changed.connect(self._on_box_selection_changed)
         self._annotation_save_timer = QTimer(self)
         self._annotation_save_timer.setSingleShot(True)
         self._annotation_save_timer.setInterval(500)
         self._annotation_save_timer.timeout.connect(self._save_annotation_document)
-        for viewer in self.viewers.values():
-            self.box_controller.attach_viewer(viewer)
+        if self.btn_box.isVisible():
+            self.box_controller = BoxAnnotationController(self)
+            self.box_annotation_panel = BoxAnnotationPanel(
+                self, self.box_controller, self.segment_setting
+            )
+            # 面板插入现有标注设置滚动区，保留原有标签/SAM 控件布局。
+            self.segment_setting.verticalLayout_2.insertWidget(
+                max(0, self.segment_setting.verticalLayout_2.count() - 1),
+                self.box_annotation_panel,
+            )
+            self.box_controller.boxes_changed.connect(self._on_boxes_changed)
+            self.box_controller.status_message.connect(self._show_box_status)
+            self.box_controller.selection_changed.connect(
+                self._on_box_selection_changed
+            )
+            for viewer in self.viewers.values():
+                self.box_controller.attach_viewer(viewer)
 
-        self.mode_button_group = QButtonGroup(self)
-        self.mode_button_group.setExclusive(True)
-        self.mode_buttons = {
+        self.mode_action_group = QActionGroup(self)
+        self.mode_action_group.setExclusive(True)
+        self.mode_actions = {
             VIEWERMode.AIM: self.btn_aim,
             VIEWERMode.MOVE: self.btn_move,
             VIEWERMode.WIN: self.btn_win,
             VIEWERMode.PAINT: self.btn_paint,
             VIEWERMode.ERASER: self.btn_eraser,
             VIEWERMode.SAM: self.btn_sam,
-            VIEWERMode.BOX_3D: self.btn_box,
         }
-        for button in self.mode_buttons.values():
-            self.mode_button_group.addButton(button)
+        if self.btn_box.isVisible():
+            self.mode_actions[VIEWERMode.BOX_3D] = self.btn_box
+        for action in self.mode_actions.values():
+            self.mode_action_group.addAction(action)
         self.btn_aim.setChecked(True)
         for viewer in self.viewers.values():
             viewer.mode = VIEWERMode.AIM
@@ -359,11 +376,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.add_atn.triggered.connect(self.load_Seg_slot)
         self.save_atn.triggered.connect(self.save_slot)
         self.redo_atn.triggered.connect(self.redo_slot)
-        self.setting_atn.triggered.connect(self.setting_slot)
-        self.data_atn.triggered.connect(self.data_slot)
 
-        for viewer_mode, button in self.mode_buttons.items():
-            button.clicked.connect(
+        for viewer_mode, action in self.mode_actions.items():
+            action.triggered.connect(
                 lambda _checked=False, mode=viewer_mode: self._set_mode(mode)
             )
 
@@ -396,19 +411,23 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             lambda: self.dockWidget_4.setVisible(self.info_action.isChecked())
         )
 
+        self.btnLink.toggled.connect(self._set_link_views)
         self.boxCT.clicked.connect(self.update_all)
         self.boxPET.clicked.connect(self.update_all)
         self.boxSeg.clicked.connect(self.update_all)
 
         for view_mode, viewer_base in self.viewer_bases.items():
+            viewer_base.layout_requested.connect(self.toggle_view_layout)
             viewer_base.layer_changed.connect(self.on_view_layer_changed)
             viewer_base.screenshot_requested.connect(self.screen_shot)
             viewer_base.viewer.Sam_Signal.connect(
                 lambda data, mode=view_mode: self.operation(mode, data)
             )
-            viewer_base.viewer.Mode_Signal.connect(self._update_mode_from_buttons)
+            viewer_base.viewer.Mode_Signal.connect(self._update_mode_from_actions)
             viewer_base.viewer.view_state_changed.connect(
-                lambda state, source=viewer_base.viewer: self._sync_view_state(source, state)
+                lambda state, source=viewer_base.viewer: self._sync_view_state(
+                    source, state
+                )
             )
 
         self.viewer_3d.refresh_requested.connect(self.refresh_slot)
@@ -517,9 +536,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if self.coordinate_service is None:
             raise GeometryValidationError("image geometry is not loaded")
         return list(
-            self.coordinate_service.slice_to_ijk(
-                view_mode, image_u, image_v, layer
-            )
+            self.coordinate_service.slice_to_ijk(view_mode, image_u, image_v, layer)
         )
 
     def ijk_to_slice_point(self, ijk, view_mode=None):
@@ -544,7 +561,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             VIEWMode.SAGITTAL: ("A", "P", "S", "I"),
             VIEWMode.CORONAL: ("R", "L", "S", "I"),
         }
-        if self.image_geometry is None or self.coordinate_service is None or view_mode not in fallback:
+        if (
+            self.image_geometry is None
+            or self.coordinate_service is None
+            or view_mode not in fallback
+        ):
             return fallback.get(view_mode, ("", "", "", ""))
 
         try:
@@ -576,9 +597,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if self.crosshair_ijk is None:
             return
         for view_mode in self.viewer_bases:
-            _, _, layer = self.ijk_to_slice_point(
-                self.crosshair_ijk, view_mode
-            )
+            _, _, layer = self.ijk_to_slice_point(self.crosshair_ijk, view_mode)
             self._set_layer_controls(view_mode, layer)
 
     def on_view_layer_changed(self, view_mode: VIEWMode, layer: int):
@@ -612,6 +631,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def update_crosshair_from_slice_point(self, viewer, point):
         if self.load_mode == LOADMode.UNLOAD or not self._has_volume():
             return
+        if not viewer.pixmap_item.pixmap().rect().contains(point):
+            return
 
         view_mode = viewer.view_mode
         self._active_viewer = viewer
@@ -626,6 +647,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._show_voxel_coordinate_status()
         self._sync_layers_from_crosshair()
         self.update_all()
+        if self.btnLocate.isChecked() and viewer.mode == VIEWERMode.AIM:
+            for other in self.viewers.values():
+                if other is not viewer:
+                    other.center_on_crosshair()
 
     def _show_voxel_coordinate_status(self) -> None:
         """在状态栏显示当前 voxel 的 IJK 和动态计算的 LPS(mm)。"""
@@ -647,33 +672,14 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 viewer.clear_crosshair_point()
             return
 
+        self.viewer_3d.set_crosshair(self.image_geometry, self.crosshair_ijk)
         for view_mode, viewer in self.viewers.items():
-            image_x, image_y, _ = self.ijk_to_slice_point(
-                self.crosshair_ijk, view_mode
-            )
+            image_x, image_y, _ = self.ijk_to_slice_point(self.crosshair_ijk, view_mode)
             viewer.set_crosshair_point(image_x, image_y)
 
     def on_model_loaded(self, predictor):
         self.SamPredictor = predictor
         log_info("SAM模型已加载到主窗口")
-
-    def data_slot(self):
-        if self.dockWidget_2.isVisible():
-            self.dockWidget_2.hide()
-        else:
-            self.dockWidget_2.show()
-            self.dockWidget_2.raise_()
-
-    def setting_slot(self):
-        if self.dockWidget.isVisible():
-            self.dockWidget.hide()
-            self.dockWidget_3.hide()
-            self.dockWidget_4.hide()
-        else:
-            self.dockWidget.show()
-            self.dockWidget_3.show()
-            self.dockWidget_4.show()
-            self.dockWidget.raise_()
 
     def toggle_toolBar_file(self):
         self.toolBar_file.setVisible(not self.toolBar_file.isVisible())
@@ -683,9 +689,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             from datetime import datetime
 
             if viewer_base is None:
-                view_mode = getattr(
-                    self._active_viewer, "view_mode", VIEWMode.AXIAL
-                )
+                view_mode = getattr(self._active_viewer, "view_mode", VIEWMode.AXIAL)
                 viewer_base = self.viewer_bases[view_mode]
             view_mode = viewer_base.view_mode
             view_name = {
@@ -704,6 +708,26 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             if save_path:
                 pixmap.save(save_path)
 
+    def toggle_view_layout(self, view_mode: VIEWMode) -> None:
+        """在当前切面独占和四视图之间切换，保留相对缩放与中心位置。"""
+        states = {mode: viewer.view_state() for mode, viewer in self.viewers.items()}
+        self._single_view = None if self._single_view == view_mode else view_mode
+        self.change_slot(view_mode)
+        self.frame_3d.setVisible(self._single_view is None)
+        for mode, frame in self.view_frames.items():
+            frame.setVisible(self._single_view is None or mode == self._single_view)
+            self.viewer_bases[mode].update_view_button(
+                mode == self._single_view, self._config.theme
+            )
+
+        self.gridLayout.activate()
+        for mode, viewer in self.viewers.items():
+            if self.view_frames[mode].isHidden() or states[mode] is None:
+                continue
+            viewer.fitInView(viewer.pixmap_item, Qt.AspectRatioMode.KeepAspectRatio)
+            viewer.remember_fit_transform()
+            viewer.apply_view_state(states[mode])
+
     def change_slot(self, mode):
         """兼容旧调用：四视图模式下仅切换当前活动视图。"""
         if self.load_mode != LOADMode.UNLOAD and mode in self.viewers:
@@ -719,9 +743,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             )
             for mode in target_modes:
                 viewer = self.viewers[mode]
-                viewer.fitInView(
-                    viewer.pixmap_item, Qt.AspectRatioMode.KeepAspectRatio
-                )
+                viewer.fitInView(viewer.pixmap_item, Qt.AspectRatioMode.KeepAspectRatio)
                 viewer.remember_fit_transform()
             self.sync_crosshair_overlay()
 
@@ -734,6 +756,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.view_3d_built(force=True)
         log_info("刷新3D视图")
 
+    def _set_link_views(self, enabled: bool) -> None:
+        self._config.link_views = enabled
+        ConfigManager().save(self._config)
+
     def _sync_view_state(self, source_viewer, state) -> None:
         """Synchronize pan/zoom across the three 2D views.
 
@@ -743,7 +769,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         loops while preserving each view's fitted physical pixel spacing.
         """
 
-        if not isinstance(state, dict):
+        if not self._config.link_views or not isinstance(state, dict):
             return
         for viewer in self.viewers.values():
             if viewer is source_viewer:
@@ -763,28 +789,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         ThemeManager.set_theme(theme)
 
-        self.load_atn.setIcon(QIcon(str(ICONS_PATH / theme / "load.png")))
-        self.add_atn.setIcon(QIcon(str(ICONS_PATH / theme / "add.png")))
-        self.save_atn.setIcon(QIcon(str(ICONS_PATH / theme / "save.png")))
-        self.btn_aim.setIcon(QIcon(str(ICONS_PATH / theme / "cursor.png")))
-        self.btn_move.setIcon(QIcon(str(ICONS_PATH / theme / "move.png")))
-        self.btn_win.setIcon(QIcon(str(ICONS_PATH / theme / "contrast.png")))
-        self.btn_paint.setIcon(QIcon(str(ICONS_PATH / theme / "paint.png")))
-        self.btn_eraser.setIcon(QIcon(str(ICONS_PATH / theme / "eraser.png")))
-        self.redo_atn.setIcon(QIcon(str(ICONS_PATH / theme / "redo.png")))
-
-        self.btn_sam.setIcon(QIcon(str(ICONS_PATH / theme / "meta.png")))
-        self.btn_box.setIcon(QIcon(str(ICONS_PATH / theme / "frame.png")))
-        self.data_atn.setIcon(QIcon(str(ICONS_PATH / theme / "database.png")))
-        self.setting_atn.setIcon(QIcon(str(ICONS_PATH / theme / "setting.png")))
-
-        self.segment_setting.pushButton_3.setIcon(
-            QIcon(str(ICONS_PATH / theme / "frame.png"))
-        )
-        self.segment_setting.pushButton_4.setIcon(
-            QIcon(str(ICONS_PATH / theme / "point.png"))
-        )
-
+        self._update_icons(theme)
         self.update_all()
 
     def show_shortcut_dialog(self):
@@ -806,7 +811,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         """打开项目主页。"""
         opened = QDesktopServices.openUrl(QUrl(PROJECT_HOMEPAGE_URL))
         if not opened:
-            QMessageBox.warning(self, "打开失败", f"无法打开链接：{PROJECT_HOMEPAGE_URL}")
+            QMessageBox.warning(
+                self, "打开失败", f"无法打开链接：{PROJECT_HOMEPAGE_URL}"
+            )
 
     def show_version_info(self):
         """显示软件信息。"""
@@ -819,7 +826,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         info_label.setMinimumWidth(360)
         info_label.setWordWrap(True)
         info_label.setTextFormat(Qt.TextFormat.RichText)
-        info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        info_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextBrowserInteraction
+        )
         info_label.setOpenExternalLinks(True)
         info_label.setText(
             f"""
@@ -877,8 +886,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 seg = sitk.DICOMOrient(seg, "LPS")
                 seg_geometry = VolumeGeometry.from_sitk(seg)
                 seg_data = np.asarray(sitk.GetArrayFromImage(seg), dtype=np.uint16)
-                geometry_matches = self.image_geometry is None or seg_geometry.almost_equal(
-                    self.image_geometry
+                geometry_matches = (
+                    self.image_geometry is None
+                    or seg_geometry.almost_equal(self.image_geometry)
                 )
                 if seg_data.shape == self.ct.shape and geometry_matches:
                     self.seg = seg_data
@@ -985,7 +995,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         labels = getattr(self._config, "label", {}) or {}
         result: list[dict[str, object]] = []
-        for label_id, label_info in sorted(labels.items(), key=lambda item: int(item[0])):
+        for label_id, label_info in sorted(
+            labels.items(), key=lambda item: int(item[0])
+        ):
             try:
                 class_id = int(label_id)
             except (TypeError, ValueError):
@@ -1123,7 +1135,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 # 控制器接线失败不能让图像加载失败，但应留下可诊断日志。
                 log_error(f"初始化框标注控制器失败: {exc}")
             if self._annotation_save_blocked:
-                self._show_box_status("当前图像几何与已有框文件不匹配，自动保存已停用；请使用导出另存")
+                self._show_box_status(
+                    "当前图像几何与已有框文件不匹配，自动保存已停用；请使用导出另存"
+                )
 
     def _on_boxes_changed(self) -> None:
         if self.annotation_document is None:
@@ -1136,7 +1150,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.annotation_dirty = True
         if getattr(self.viewer_3d, "is_initialized", False):
             self.request_3d_refresh()
-        if self._annotation_save_timer is not None and not self._annotation_save_blocked:
+        if (
+            self._annotation_save_timer is not None
+            and not self._annotation_save_blocked
+        ):
             self._annotation_save_timer.start()
 
     def _on_box_selection_changed(self, annotation_id) -> None:
@@ -1150,7 +1167,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                         annotation.geometry.min_ijk
                     )
                     end_lps = self.coordinate_service.ijk_to_lps(
-                        tuple(value - 1 for value in annotation.geometry.max_ijk_exclusive)
+                        tuple(
+                            value - 1 for value in annotation.geometry.max_ijk_exclusive
+                        )
                     )
                     self._show_box_status(
                         f"{annotation.id} | IJK {list(annotation.geometry.min_ijk)} → "
@@ -1204,7 +1223,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             return
         target = Path(file_path)
         if target.suffix.lower() != ".json":
-            target = target.with_suffix(target.suffix + ".json" if target.suffix else ".json")
+            target = target.with_suffix(
+                target.suffix + ".json" if target.suffix else ".json"
+            )
         try:
             self._sync_annotation_classes()
             self.annotation_document.save_atomic(target)
@@ -1212,7 +1233,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 # 用户已明确选择了安全的新路径，可将其作为后续自动保存路径。
                 self.annotation_path = target
                 self._annotation_save_blocked = False
-            if self.annotation_path is not None and target.resolve() == self.annotation_path.resolve():
+            if (
+                self.annotation_path is not None
+                and target.resolve() == self.annotation_path.resolve()
+            ):
                 self.annotation_dirty = False
             self._show_box_status(f"框标注已导出：{target}")
             log_info(f"导出框标注: {target}")
@@ -1234,8 +1258,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             report = validate_annotation_document(document)
             overlap_pairs = report.overlap_pairs
             issues.extend(report.issues)
-            if self.image_geometry is not None and not document.image_geometry.almost_equal(
-                self.image_geometry
+            if (
+                self.image_geometry is not None
+                and not document.image_geometry.almost_equal(self.image_geometry)
             ):
                 issues.append("annotation 文件中的图像 geometry 与当前图像不匹配。")
             if self.annotation_path is not None and not self.annotation_path.exists():
@@ -1263,12 +1288,16 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                     )
                     actual_geometry = VolumeGeometry.from_sitk(actual_image)
                     if not actual_geometry.almost_equal(document.image_geometry):
-                        issues.append("annotation 文件中的 image geometry 与实际 NIfTI 元数据不匹配。")
+                        issues.append(
+                            "annotation 文件中的 image geometry 与实际 NIfTI 元数据不匹配。"
+                        )
                 except Exception as exc:
                     issues.append(f"无法读取图像 geometry：{exc}")
 
         if issues:
-            message = "数据校验发现问题：\n\n" + "\n".join(f"• {issue}" for issue in issues)
+            message = "数据校验发现问题：\n\n" + "\n".join(
+                f"• {issue}" for issue in issues
+            )
             self._annotation_warning("框标注校验", message)
         else:
             count = len(document.annotations) if document is not None else 0
@@ -1299,9 +1328,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             QMessageBox.information(self, "数据集校验", "校验通过。\n\n" + summary)
         else:
             details = "\n".join(f"• {issue}" for issue in report.issues)
-            self._annotation_warning(
-                "数据集校验发现问题", details + "\n\n" + summary
-            )
+            self._annotation_warning("数据集校验发现问题", details + "\n\n" + summary)
 
     def on_files_selected(
         self, pet_file: Path, ct_file: Path, file_type: str, data_id: str = ""
@@ -1450,6 +1477,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.crosshair_ijk = None
         self.num = None
 
+        self.viewer_3d.clear()
         self.undo_stack.clear()
         self.setting()
 
@@ -1528,16 +1556,17 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         for view_mode, viewer_base in self.viewer_bases.items():
             viewer_base.set_layer_range(self._view_layer_count(view_mode) - 1)
         self._sync_layers_from_crosshair()
-        self.view_mode = VIEWMode.AXIAL
-        self.layer = self.layers[VIEWMode.AXIAL]
+        self.view_mode = self._single_view or VIEWMode.AXIAL
+        self._active_viewer = self.viewers[self.view_mode]
+        self.layer = self.layers[self.view_mode]
 
         self.update_all()
         self._vtk_actor_cache = None
         self._seg_cache_hash = None
         self._requested_3d_token = None
-        self.viewer_3d.clear()
         # 图像 geometry 已确定后再绑定当前病例的框文档；不会在应用启动时触碰 VTK。
-        self._load_annotation_document()
+        if self.btn_box.isVisible():
+            self._load_annotation_document()
 
     def run_slot(self):
         """运行预测"""
@@ -1597,16 +1626,16 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             # 切换到准心/分割等工具时取消尚未提交的框，避免下一次再切回
             # Box 工具时继续使用旧的拖动状态。
             self.box_controller.cancel()
-        self.mode_buttons[mode].setChecked(True)
+        self.mode_actions[mode].setChecked(True)
         for viewer in self.viewers.values():
             viewer.mode = mode
         if self.load_mode != LOADMode.UNLOAD:
             self.update_all()
 
-    def _update_mode_from_buttons(self):
-        """根据按钮状态更新模式"""
-        for mode, button in self.mode_buttons.items():
-            if button.isChecked():
+    def _update_mode_from_actions(self):
+        """根据工具选中状态更新模式"""
+        for mode, action in self.mode_actions.items():
+            if action.isChecked():
                 for viewer in self.viewers.values():
                     viewer.mode = mode
                 if self.load_mode != LOADMode.UNLOAD:
@@ -1694,9 +1723,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 current_seg_slice = self._get_volume_slice(
                     self.seg, view_mode, current_layer
                 )
-                new_slice = np.where(
-                    mask > 0, color_label, current_seg_slice
-                )
+                new_slice = np.where(mask > 0, color_label, current_seg_slice)
                 self._set_volume_slice(self.seg, view_mode, current_layer, new_slice)
                 # 检查变化并提交撤销命令
                 if not np.array_equal(old_slice, new_slice):
@@ -1705,7 +1732,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                     )
                 else:
                     self.update_all()
-                self._update_mode_from_buttons()
+                self._update_mode_from_actions()
 
             # 启动SAM线程
             self.SamThread = SamThread(
@@ -1744,9 +1771,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                         viewer.pixmap_item, Qt.AspectRatioMode.KeepAspectRatio
                     )
                     viewer.remember_fit_transform()
-                    viewer._scene.setSceneRect(
-                        viewer.pixmap_item.sceneBoundingRect()
-                    )
+                    viewer._scene.setSceneRect(viewer.pixmap_item.sceneBoundingRect())
 
         if should_fit:
             self.load_mode = LOADMode.LOADED
@@ -1993,7 +2018,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         for label_id, label_info in self._config.label.items():
             # 统一使用 QColor 解析配置，兼容 #RGB/#RRGGBB 和无效配置；
             # 框渲染器也采用同一套回退颜色，避免刷新图像时直接崩溃。
-            color = label_info.get("color", "#ffff00") if isinstance(label_info, dict) else "#ffff00"
+            color = (
+                label_info.get("color", "#ffff00")
+                if isinstance(label_info, dict)
+                else "#ffff00"
+            )
             qcolor = QColor(str(color))
             if not qcolor.isValid():
                 qcolor = QColor("#ffff00")
@@ -2041,10 +2070,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self._pending_3d_refresh = True
             return
 
+        if self._has_volume() and self.crosshair_ijk is not None:
+            self.viewer_3d.set_crosshair(self.image_geometry, self.crosshair_ijk)
         has_segmentation = self.load_mode != LOADMode.UNLOAD and np.any(self.seg)
-        has_boxes = (
-            self.annotation_document is not None
-            and bool(self.annotation_document.annotations)
+        has_boxes = self.annotation_document is not None and bool(
+            self.annotation_document.annotations
         )
 
         def box_actors():
@@ -2124,8 +2154,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self._requested_3d_token = None
             self._vtk_actor_cache = None
             self._seg_cache_hash = None
-            if has_boxes:
-                # 即使当前还没有 segmentation，也可在 3D 刷新后观察框关系。
+            if has_boxes or self._has_volume():
                 self.viewer_3d.set_actor(None, box_actors())
             else:
                 self.viewer_3d.clear()

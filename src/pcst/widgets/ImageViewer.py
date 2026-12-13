@@ -126,12 +126,24 @@ class ImageViewer(QGraphicsView):
         """Remember the current fitted transform as this view's zoom baseline."""
 
         self._fit_transform = QTransform(self.transform())
+        # 为图像四周留出平移空间，使边缘体素也能定位到视口中心。
+        bounds = self.pixmap_item.sceneBoundingRect()
+        margin = max(bounds.width(), bounds.height()) * 4
+        self.setSceneRect(bounds.adjusted(-margin, -margin, margin, margin))
+
+    def center_on_crosshair(self) -> None:
+        if self.crosshair_point is None or self.pixmap_item.pixmap().isNull():
+            return
+        self.centerOn(self.pixmap_item.mapToScene(self.crosshair_point))
+        self.viewport().update()
 
     def _image_center_uv(self) -> tuple[float, float] | None:
         pixmap = self.pixmap_item.pixmap()
         if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
             return None
-        viewport_center = QPoint(self.viewport().width() // 2, self.viewport().height() // 2)
+        viewport_center = QPoint(
+            self.viewport().width() // 2, self.viewport().height() // 2
+        )
         scene_point = self.mapToScene(viewport_center)
         image_point = self.pixmap_item.mapFromScene(scene_point)
         width = max(1, pixmap.width() - 1)
@@ -160,10 +172,7 @@ class ImageViewer(QGraphicsView):
         if not isinstance(state, dict):
             return
         center_uv = state.get("center_uv")
-        if (
-            not isinstance(center_uv, (tuple, list))
-            or len(center_uv) != 2
-        ):
+        if not isinstance(center_uv, (tuple, list)) or len(center_uv) != 2:
             return
         try:
             u = max(0.0, min(1.0, float(center_uv[0])))
@@ -200,10 +209,9 @@ class ImageViewer(QGraphicsView):
         self._activate()
         super().mousePressEvent(event)
         if self.pixmap_item is not None:
+            self.last_mouse_position = event.position().toPoint()
             if event.button() == Qt.MouseButton.LeftButton:
-                pos = event.position().toPoint()
-                self.last_mouse_position = pos
-                self.scene_pos = self.mapToScene(pos)
+                self.scene_pos = self.mapToScene(self.last_mouse_position)
                 self.point = self.pixmap_item.mapFromScene(self.scene_pos).toPoint()
                 self.point_list = [self.point.x(), self.point.y()]
                 self.ellipse_pos = [
